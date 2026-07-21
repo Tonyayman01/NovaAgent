@@ -8,6 +8,7 @@ type SigningPayload = {
   actionType: string
   metadata: string
   data: `0x${string}`
+  extensionId?: string
 }
 
 type EthereumProvider = {
@@ -17,6 +18,7 @@ type EthereumProvider = {
 declare global {
   interface Window {
     ethereum?: EthereumProvider
+    chrome?: { runtime?: { sendMessage?: (extensionId: string, message: unknown, callback?: (response: unknown) => void) => void } }
   }
 }
 
@@ -90,6 +92,7 @@ export default function SigningClient() {
       }) as string
       setTxHash(hash)
       setStatus('Recorded on Ritual testnet.')
+      notifyExtension(payload, hash)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Wallet rejected or transaction failed.')
       setStatus('Signing stopped.')
@@ -130,6 +133,26 @@ export default function SigningClient() {
       </section>
     </main>
   )
+}
+
+function notifyExtension(payload: SigningPayload, txHash: string) {
+  if (!payload.extensionId || !window.chrome?.runtime?.sendMessage) return
+  let action = payload.actionType
+  try {
+    const metadata = JSON.parse(payload.metadata) as { quote?: { amount?: string; tokenIn?: string; tokenOut?: string } }
+    if (metadata.quote?.amount && metadata.quote?.tokenIn && metadata.quote?.tokenOut) {
+      action = `${metadata.quote.amount} ${metadata.quote.tokenIn} to ${metadata.quote.tokenOut}`
+    }
+  } catch {
+    // Keep the action type label if metadata cannot be parsed.
+  }
+  window.chrome.runtime.sendMessage(payload.extensionId, {
+    type: 'NOVA_AGENT_RITUAL_RECORDED',
+    txHash,
+    actionId: payload.actionId,
+    actionType: payload.actionType,
+    action,
+  })
 }
 
 function SigningRows({ title, rows }: { title: string; rows: string[] }) {

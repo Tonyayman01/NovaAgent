@@ -56,6 +56,7 @@ type TransactionSimulation = {
   signingBoundary: string
 }
 type HistoryItem = { action: string; status: string; time: string; label: string }
+type StoredRitualRecord = { txHash: string; actionId: string; actionType: string; action?: string; status: string; time: string }
 
 interface AIProvider {
   parseIntent(message: string, conversation: ChatMessage[]): Promise<AgentAction>
@@ -218,7 +219,8 @@ const ritualRegistry = {
     if (!registryAddress) return null
     const actionId = randomBytes32()
     const recordData = encodeFunctionData({ abi: registryAbi, functionName: 'recordAction', args: [actionId, actionType, metadata] })
-    const payload = encodeURIComponent(JSON.stringify({ registryAddress, actionId, actionType, metadata, data: recordData }))
+    const extensionId = chrome?.runtime?.id
+    const payload = encodeURIComponent(JSON.stringify({ registryAddress, actionId, actionType, metadata, data: recordData, extensionId }))
     return `${signingPageUrl}#${payload}`
   },
 }
@@ -267,6 +269,31 @@ function App() {
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([])
   const [isProcessing, setIsProcessing] = useState(false)
   const aiProvider = useMemo(() => openRouterAIProvider, [])
+
+  useEffect(() => {
+    syncRitualRecords()
+    chrome?.storage?.onChanged?.addListener((changes, areaName) => {
+      if (areaName === 'local' && changes.novaAgentRitualRecords) syncRitualRecords()
+    })
+  }, [])
+
+  function syncRitualRecords() {
+    chrome?.storage?.local?.get({ novaAgentRitualRecords: [] }, (result) => {
+      const records = Array.isArray(result.novaAgentRitualRecords) ? result.novaAgentRitualRecords as StoredRitualRecord[] : []
+      setHistoryItems((items) => {
+        const existing = new Set(items.map((item) => item.label))
+        const incoming = records
+          .map((record) => ({
+            action: record.action ?? record.actionType,
+            status: record.status,
+            label: `Ritual tx ${record.txHash.slice(0, 10)}...`,
+            time: record.time,
+          }))
+          .filter((item) => !existing.has(item.label))
+        return [...incoming, ...items]
+      })
+    })
+  }
 
   async function connectWallet() {
     try {
