@@ -74,11 +74,13 @@ To load in Chrome:
 3. Enable Developer Mode.
 4. Load unpacked folder: `apps/extension/dist`.
 
-Deploy the onchain registry with Foundry:
+Deploy the onchain registry to Ritual testnet with Hardhat:
 
 ```bash
 cd packages/contracts
-forge script script/DeployRegistry.s.sol --rpc-url https://rpc.ritualfoundation.org --broadcast
+cp .env.example .env
+# Put DEPLOYER_PRIVATE_KEY in .env locally. Never commit it.
+npm run deploy:registry
 ```
 
 After deployment, set `VITE_RITUAL_REGISTRY_ADDRESS` to the deployed `RitualActionRegistry` address and restart the extension dev server/build.
@@ -136,12 +138,13 @@ The LLM is only an intent parser and explanation engine. Deterministic code owns
 ## Demo Script
 
 1. Connect wallet.
-2. Click `Swap 10 test USDC to test ETH`.
-3. Review quote, route, gas, and warning.
-4. Click `Approve`.
-5. Click `Execute`.
-6. Open History and show the saved confirmed action.
-7. Open Scheduled Actions and explain the 16 minute heartbeat / ~0.10 RITUAL per day floor.
+2. Click `Swap`.
+3. Tell NovaAgent the token, amount, and destination token when asked.
+4. Review quote, route, gas, and warning.
+5. Click `Approve`.
+6. Click `Execute`.
+7. Open History and show the saved confirmed action.
+8. Open Scheduled Actions and explain the 16 minute heartbeat / ~0.10 RITUAL per day floor.
 
 ## Phase Plan
 
