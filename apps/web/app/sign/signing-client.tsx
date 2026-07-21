@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { encodeFunctionData, parseAbi } from 'viem'
 
 type SigningPayload = {
   registryAddress: `0x${string}`
@@ -10,6 +11,15 @@ type SigningPayload = {
   data: `0x${string}`
   extensionId?: string
   transactions?: Array<{ label: string; to: `0x${string}`; data: `0x${string}`; value?: `0x${string}` }>
+  swapExecution?: {
+    tokenIn: `0x${string}`
+    tokenOut: `0x${string}`
+    amountIn: `0x${string}`
+    minAmountOut: `0x${string}`
+    routerAddress: `0x${string}`
+    tokenInSymbol: string
+    tokenOutSymbol: string
+  }
 }
 
 type EthereumProvider = {
@@ -30,6 +40,8 @@ const ritualChain = {
   rpcUrls: ['https://rpc.ritualfoundation.org'],
   blockExplorerUrls: ['https://explorer.ritualfoundation.org'],
 }
+const erc20Abi = parseAbi(['function approve(address spender,uint256 amount)'])
+const routerAbi = parseAbi(['function swap(address tokenIn,address tokenOut,uint256 amountIn,uint256 minAmountOut,address recipient)'])
 
 export default function SigningClient() {
   const [payload, setPayload] = useState<SigningPayload | null>(null)
@@ -87,7 +99,8 @@ export default function SigningClient() {
       if (!account) throw new Error('No wallet account selected.')
       await ensureRitualNetwork()
       const hashes: string[] = []
-      for (const tx of payload.transactions ?? []) {
+      const transactions = payload.swapExecution ? buildSwapTransactions(payload.swapExecution, account as `0x${string}`) : payload.transactions ?? []
+      for (const tx of transactions) {
         setStatus(`Waiting for wallet confirmation: ${tx.label}`)
         const hash = await window.ethereum?.request({
           method: 'eth_sendTransaction',
@@ -101,7 +114,7 @@ export default function SigningClient() {
         params: [{ from: account, to: payload.registryAddress, data: payload.data, value: '0x0' }],
       }) as string
       setTxHash(hash)
-      setStatus(payload.transactions?.length ? 'Swap executed and recorded on Ritual testnet.' : 'Recorded on Ritual testnet.')
+      setStatus(transactions.length ? 'Swap executed and recorded on Ritual testnet.' : 'Recorded on Ritual testnet.')
       notifyExtension(payload, hash, hashes)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Wallet rejected or transaction failed.')
@@ -123,9 +136,9 @@ export default function SigningClient() {
               <div><dt>Action ID</dt><dd>{payload.actionId}</dd></div>
               <div><dt>Wallet</dt><dd>{wallet || 'Not connected'}</dd></div>
             </dl>
-            {payload.transactions && payload.transactions.length > 0 && (
+            {(payload.transactions?.length || payload.swapExecution) && (
               <div className="signing-simulation">
-                <SigningRows title="Wallet confirmations" rows={[...payload.transactions.map((tx) => tx.label), 'Record action in RitualActionRegistry']} />
+                <SigningRows title="Wallet confirmations" rows={[...confirmationLabels(payload), 'Record action in RitualActionRegistry']} />
               </div>
             )}
             {metadata?.simulation && (
@@ -148,6 +161,30 @@ export default function SigningClient() {
       </section>
     </main>
   )
+}
+
+function buildSwapTransactions(swap: NonNullable<SigningPayload['swapExecution']>, recipient: `0x${string}`) {
+  const amountIn = BigInt(swap.amountIn)
+  const minAmountOut = BigInt(swap.minAmountOut)
+  return [
+    {
+      label: `Approve ${swap.tokenInSymbol}`,
+      to: swap.tokenIn,
+      data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [swap.routerAddress, amountIn] }),
+      value: '0x0' as `0x${string}`,
+    },
+    {
+      label: `Swap ${swap.tokenInSymbol} to ${swap.tokenOutSymbol}`,
+      to: swap.routerAddress,
+      data: encodeFunctionData({ abi: routerAbi, functionName: 'swap', args: [swap.tokenIn, swap.tokenOut, amountIn, minAmountOut, recipient] }),
+      value: '0x0' as `0x${string}`,
+    },
+  ]
+}
+
+function confirmationLabels(payload: SigningPayload) {
+  if (payload.swapExecution) return [`Approve ${payload.swapExecution.tokenInSymbol}`, `Swap ${payload.swapExecution.tokenInSymbol} to ${payload.swapExecution.tokenOutSymbol}`]
+  return payload.transactions?.map((tx) => tx.label) ?? []
 }
 
 function notifyExtension(payload: SigningPayload, txHash: string, executionHashes: string[]) {

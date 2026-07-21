@@ -18,7 +18,7 @@ export default function Page() {
           <h1>Your onchain assistant, directly inside the browser.</h1>
           <p>Ask questions, prepare swaps, check prices, and manage onchain actions from a simple AI-powered browser extension.</p>
           <div className="cta-row">
-            <a className="cta primary" href="#install">Install Extension</a>
+            <a className="cta primary" href="/downloads/NovaAgent-extension.zip" download>Download Extension</a>
             <Link className="cta" href="/dashboard">Open Dashboard</Link>
             <a className="cta" href="#preview">View Demo</a>
           </div>
@@ -102,12 +102,19 @@ export default function Page() {
       <section className="section" id="install">
         <div className="status-panel">
           <div className="eyebrow">Install</div>
-          <h2>Keep the agent one click away.</h2>
-          <p>Install the Chrome extension, connect your wallet, and keep the companion dashboard open for activity, settings, and integration status.</p>
+          <h2>Install NovaAgent in Chrome.</h2>
+          <p>Download the extension package, unzip it, then load the unpacked folder in Chrome. The selected folder must contain manifest.json.</p>
+          <ol className="install-steps">
+            <li>Download NovaAgent Extension.</li>
+            <li>Unzip the downloaded file.</li>
+            <li>Open chrome://extensions and enable Developer mode.</li>
+            <li>Click Load unpacked and select the unzipped NovaAgent folder.</li>
+          </ol>
           <div className="cta-row">
-            <Link className="cta primary" href="/dashboard">Open Dashboard</Link>
+            <a className="cta primary" href="/downloads/NovaAgent-extension.zip" download>Download Extension</a>
             <Link className="cta" href="/dashboard/activity">View Activity</Link>
           </div>
+          <p className="install-note">Direct one-click Chrome installation requires publishing NovaAgent to the Chrome Web Store.</p>
         </div>
       </section>
       <Footer />

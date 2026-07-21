@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { CheckCircle2, Clock3, Cog, History, Loader2, MessageSquare, Send, Shield, Wallet, XCircle } from 'lucide-react'
 import { agentActionSchema, novaSwapRouter, ritualTestnet, tokenAllowlist, type AgentAction, type TokenSymbol } from '@ritual-action/shared'
-import { encodeFunctionData, parseAbi, parseUnits } from 'viem'
+import { encodeFunctionData, parseAbi, parseUnits, toHex } from 'viem'
 import { QUICK_ACTIONS, type QuickAction } from './constants/quickActions'
 import './App.css'
 
@@ -58,6 +58,15 @@ type TransactionSimulation = {
 type HistoryItem = { action: string; status: string; time: string; label: string }
 type StoredRitualRecord = { txHash: string; executionTxHash?: string; actionId: string; actionType: string; action?: string; status: string; time: string }
 type SigningTransaction = { label: string; to: `0x${string}`; data: `0x${string}`; value?: `0x${string}` }
+type SigningSwapExecution = {
+  tokenIn: `0x${string}`
+  tokenOut: `0x${string}`
+  amountIn: `0x${string}`
+  minAmountOut: `0x${string}`
+  routerAddress: `0x${string}`
+  tokenInSymbol: TokenSymbol
+  tokenOutSymbol: TokenSymbol
+}
 
 interface AIProvider {
   parseIntent(message: string, conversation: ChatMessage[]): Promise<AgentAction>
@@ -78,9 +87,6 @@ const registryAbi = parseAbi([
   'function recordAction(bytes32 actionId,string actionType,string metadataUri)',
   'function updateActionStatus(bytes32 actionId,uint8 status,string failureReason)',
 ])
-const erc20Abi = parseAbi(['function approve(address spender,uint256 amount)'])
-const routerAbi = parseAbi(['function swap(address tokenIn,address tokenOut,uint256 amountIn,uint256 minAmountOut,address recipient)'])
-
 const openRouterAIProvider: AIProvider = {
   async parseIntent(message, conversation) {
     const localAction = parseLocalIntent(message)
@@ -218,12 +224,12 @@ function randomBytes32() {
 }
 
 const ritualRegistry = {
-  buildSigningUrl(actionType: string, metadata: string, transactions?: SigningTransaction[]) {
+  buildSigningUrl(actionType: string, metadata: string, transactions?: SigningTransaction[], swapExecution?: SigningSwapExecution) {
     if (!registryAddress) return null
     const actionId = randomBytes32()
     const recordData = encodeFunctionData({ abi: registryAbi, functionName: 'recordAction', args: [actionId, actionType, metadata] })
     const extensionId = chrome?.runtime?.id
-    const payload = encodeURIComponent(JSON.stringify({ registryAddress, actionId, actionType, metadata, data: recordData, extensionId, transactions }))
+    const payload = encodeURIComponent(JSON.stringify({ registryAddress, actionId, actionType, metadata, data: recordData, extensionId, transactions, swapExecution }))
     return `${signingPageUrl}#${payload}`
   },
 }
@@ -254,28 +260,22 @@ function isRouterSupportedPair(tokenIn: TokenSymbol, tokenOut: TokenSymbol) {
   return novaSwapRouter.supportedPairs.some(([a, b]) => (a === tokenIn && b === tokenOut) || (a === tokenOut && b === tokenIn))
 }
 
-function buildSwapTransactions(quote: SwapQuote, recipient: `0x${string}`): SigningTransaction[] | undefined {
+function buildSwapExecution(quote: SwapQuote): SigningSwapExecution | undefined {
   if (!isRouterSupportedPair(quote.tokenIn, quote.tokenOut)) return undefined
   const tokenIn = tokenAllowlist[quote.tokenIn]
   const tokenOut = tokenAllowlist[quote.tokenOut]
   const amountIn = parseUnits(quote.amount, tokenIn.decimals)
   const estimatedAmount = quote.estimatedReceived.split(' ')[0] ?? '0'
   const minAmountOut = (parseUnits(estimatedAmount, tokenOut.decimals) * 995n) / 1000n
-  const routerAddress = novaSwapRouter.address as `0x${string}`
-  return [
-    {
-      label: `Approve ${quote.tokenIn}`,
-      to: tokenIn.address,
-      data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [routerAddress, amountIn] }),
-      value: '0x0',
-    },
-    {
-      label: `Swap ${quote.tokenIn} to ${quote.tokenOut}`,
-      to: routerAddress,
-      data: encodeFunctionData({ abi: routerAbi, functionName: 'swap', args: [tokenIn.address, tokenOut.address, amountIn, minAmountOut, recipient] }),
-      value: '0x0',
-    },
-  ]
+  return {
+    tokenIn: tokenIn.address,
+    tokenOut: tokenOut.address,
+    amountIn: toHex(amountIn),
+    minAmountOut: toHex(minAmountOut),
+    routerAddress: novaSwapRouter.address as `0x${string}`,
+    tokenInSymbol: quote.tokenIn,
+    tokenOutSymbol: quote.tokenOut,
+  }
 }
 
 function timeNow() {
@@ -525,9 +525,8 @@ function App() {
     setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'AWAITING_SWAP_SIGNATURE', text: 'Wallet boundary: confirm only if the simulation matches your intent.', time: timeNow() }])
     try {
       const metadata = JSON.stringify({ quote: activeQuote, simulation, reviewedAt: new Date().toISOString() })
-      const recipient = wallet.startsWith('0x') ? wallet as `0x${string}` : undefined
-      const transactions = recipient ? buildSwapTransactions(activeQuote, recipient) : undefined
-      const url = ritualRegistry.buildSigningUrl(transactions ? 'SWAP_EXECUTE' : 'SWAP_REVIEWED', metadata, transactions)
+      const swapExecution = buildSwapExecution(activeQuote)
+      const url = ritualRegistry.buildSigningUrl(swapExecution ? 'SWAP_EXECUTE' : 'SWAP_REVIEWED', metadata, undefined, swapExecution)
       if (!url) throw new Error('Ritual registry address is not configured.')
       window.open(url, '_blank', 'noopener,noreferrer')
       setTxState('TRANSACTION_PENDING')
