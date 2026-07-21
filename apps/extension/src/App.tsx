@@ -30,6 +30,10 @@ type ChatMessage =
   | { id: string; kind: 'transaction'; state: TransactionState; text: string; time: string }
 
 type SwapParams = { amount: string; tokenIn: TokenSymbol; tokenOut: TokenSymbol; network: string }
+type PendingIntent =
+  | { type: 'SWAP'; params: Partial<SwapParams>; step: 'tokenIn' | 'amount' | 'tokenOut' }
+  | { type: 'GET_PRICE'; step: 'token' }
+  | { type: 'TRANSFER'; params: Partial<{ amount: string; token: TokenSymbol; recipient: string }>; step: 'token' | 'amount' | 'recipient' }
 type SwapQuote = SwapParams & {
   label: 'Demo Quote'
   estimatedReceived: string
@@ -176,6 +180,17 @@ function findToken(message: string) {
   return tokenSymbols.find((symbol) => new RegExp(`\\b${symbol}\\b`, 'i').test(message))
 }
 
+function findAmount(message: string) {
+  return message.match(/([0-9]+(?:\.[0-9]+)?)/)?.[1]
+}
+
+function inferPendingIntent(question: string): PendingIntent | null {
+  if (question.includes('swap from')) return { type: 'SWAP', params: {}, step: 'tokenIn' }
+  if (question.includes('token price')) return { type: 'GET_PRICE', step: 'token' }
+  if (question.includes('like to send')) return { type: 'TRANSFER', params: {}, step: 'token' }
+  return null
+}
+
 function validateSwapAction(action: AgentAction): action is Extract<AgentAction, { type: 'SWAP' }> {
   if (action.type !== 'SWAP') return false
   return Boolean(normalizeToken(action.tokenIn) && normalizeToken(action.tokenOut) && (!action.network || action.network === 'ritual-testnet') && Number(action.amount) > 0 && Number(action.amount) <= 100)
@@ -222,6 +237,7 @@ function App() {
   const [txState, setTxState] = useState<TransactionState>('IDLE')
   const [activeQuote, setActiveQuote] = useState<SwapQuote | null>(null)
   const [pendingSwap, setPendingSwap] = useState<Partial<SwapParams> | null>(null)
+  const [pendingIntent, setPendingIntent] = useState<PendingIntent | null>(null)
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([])
   const [lastOnchainActionId, setLastOnchainActionId] = useState<string | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
@@ -249,6 +265,12 @@ function App() {
     setTxState('PARSING')
     setMessages((items) => [...items, { id: makeId(), kind: 'text', role: 'user', text: trimmed, time: timeNow() }, { id: 'typing', kind: 'typing', text: 'NovaAgent is thinking...', time: timeNow() }])
     await delay(350)
+    if (pendingIntent) {
+      setMessages((items) => items.filter((message) => message.id !== 'typing'))
+      await continuePendingIntent(trimmed)
+      setIsProcessing(false)
+      return
+    }
     const action = await aiProvider.parseIntent(trimmed, messages)
     setMessages((items) => items.filter((message) => message.id !== 'typing'))
     await handleAction(action)
@@ -257,6 +279,8 @@ function App() {
 
   async function handleAction(action: AgentAction) {
     if (action.type === 'UNKNOWN') {
+      const pending = inferPendingIntent(action.clarificationQuestion)
+      if (pending) setPendingIntent(pending)
       setTxState('NEEDS_CLARIFICATION')
       const options = action.clarificationQuestion.includes('receive') ? ['ETH', 'USDC', 'WBTC'] : action.clarificationQuestion.includes('WBTC') ? ['Use WBTC', 'Cancel'] : []
       setMessages((items) => [...items, { id: makeId(), kind: 'clarification', question: action.clarificationQuestion, options, time: timeNow() }])
@@ -274,11 +298,13 @@ function App() {
       return
     }
     if (action.type === 'GET_PRICE') {
+      setPendingIntent(null)
       addAssistant(`Demo price for ${action.token}: ETH is $3,118.42. Quotes are simulated in Demo Mode.`)
       setTxState('IDLE')
       return
     }
     if (action.type === 'TRANSFER') {
+      setPendingIntent(null)
       addAssistant(`I prepared a transfer preview for ${action.amount} ${action.token}. Transfer execution will be added after swap flow.`)
       setTxState('IDLE')
       return
@@ -289,6 +315,7 @@ function App() {
       return
     }
     const params: SwapParams = { amount: action.amount, tokenIn: action.tokenIn as TokenSymbol, tokenOut: action.tokenOut as TokenSymbol, network: action.network ?? 'ritual-testnet' }
+    setPendingIntent(null)
     setPendingSwap(params)
     addAssistant(await aiProvider.explainAction(action))
     setTxState('FETCHING_QUOTE')
@@ -301,15 +328,95 @@ function App() {
   }
 
   async function answerClarification(answer: string) {
-    const lastUser = [...messages].reverse().find((message) => message.kind === 'text' && message.role === 'user')
     if (answer === 'Cancel') {
+      setPendingIntent(null)
       addAssistant('Cancelled. No action was executed.')
       setTxState('IDLE')
       return
     }
     const normalized = answer === 'Use WBTC' ? 'WBTC' : answer
-    const next = lastUser?.kind === 'text' ? `${lastUser.text} to ${normalized}`.replace(/\bBTC\b/i, 'WBTC') : normalized
-    await submitMessage(next)
+    await submitMessage(normalized)
+  }
+
+  async function continuePendingIntent(answer: string) {
+    if (!pendingIntent) return
+    if (pendingIntent.type === 'GET_PRICE') {
+      const token = findToken(answer)
+      if (!token) {
+        addClarification('Which token price would you like to check?', ['RIT', 'ETH', 'USDC', 'WBTC'])
+        return
+      }
+      setPendingIntent(null)
+      await handleAction({ type: 'GET_PRICE', token })
+      return
+    }
+    if (pendingIntent.type === 'TRANSFER') {
+      const params = { ...pendingIntent.params }
+      if (pendingIntent.step === 'token') {
+        const token = findToken(answer)
+        if (!token) {
+          addClarification('Which token would you like to send?', ['RIT', 'ETH', 'USDC', 'WBTC'])
+          return
+        }
+        params.token = token
+        setPendingIntent({ type: 'TRANSFER', params, step: 'amount' })
+        addClarification(`How much ${token} would you like to send?`, [])
+        return
+      }
+      if (pendingIntent.step === 'amount') {
+        const amount = findAmount(answer)
+        if (!amount) {
+          addClarification(`How much ${params.token} would you like to send?`, [])
+          return
+        }
+        params.amount = amount
+        setPendingIntent({ type: 'TRANSFER', params, step: 'recipient' })
+        addClarification('What recipient address should receive the tokens?', [])
+        return
+      }
+      const recipient = answer.match(/0x[a-fA-F0-9]{40}/)?.[0]
+      if (!params.amount || !params.token || !recipient) {
+        addClarification('What recipient address should receive the tokens?', [])
+        return
+      }
+      setPendingIntent(null)
+      await handleAction({ type: 'TRANSFER', amount: params.amount, token: params.token, recipient })
+      return
+    }
+    const params = { ...pendingIntent.params }
+    if (pendingIntent.step === 'tokenIn') {
+      const tokenIn = findToken(answer)
+      if (!tokenIn) {
+        addClarification('Which token would you like to swap from?', ['RIT', 'ETH', 'USDC', 'WBTC'])
+        return
+      }
+      params.tokenIn = tokenIn
+      setPendingIntent({ type: 'SWAP', params, step: 'amount' })
+      addClarification(`How much ${tokenIn} would you like to swap?`, [])
+      return
+    }
+    if (pendingIntent.step === 'amount') {
+      const amount = findAmount(answer)
+      if (!amount) {
+        addClarification(`How much ${params.tokenIn} would you like to swap?`, [])
+        return
+      }
+      params.amount = amount
+      setPendingIntent({ type: 'SWAP', params, step: 'tokenOut' })
+      addClarification('Which token would you like to receive?', tokenSymbols.filter((symbol) => symbol !== params.tokenIn))
+      return
+    }
+    const tokenOut = findToken(answer)
+    if (!params.amount || !params.tokenIn || !tokenOut) {
+      addClarification('Which token would you like to receive?', tokenSymbols.filter((symbol) => symbol !== params.tokenIn))
+      return
+    }
+    await handleAction({ type: 'SWAP', amount: params.amount, tokenIn: params.tokenIn, tokenOut })
+  }
+
+  function addClarification(question: string, options: string[]) {
+    setTxState('NEEDS_CLARIFICATION')
+    setMessages((items) => [...items, { id: makeId(), kind: 'clarification', question, options, time: timeNow() }])
   }
 
   function reviewQuote() {
@@ -346,6 +453,7 @@ function App() {
   function cancelSwap() {
     setActiveQuote(null)
     setPendingSwap(null)
+    setPendingIntent(null)
     setTxState('IDLE')
     addAssistant('Cancelled. No additional action was executed.')
   }
@@ -356,7 +464,7 @@ function App() {
       if (historyItems.length === 0) addAssistant('No transaction history yet.')
       return
     }
-    if ('message' in action) setInputValue(action.message)
+    if ('message' in action) submitMessage(action.message)
   }
 
   return (
