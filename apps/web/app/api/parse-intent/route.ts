@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { RitualLLMIntentAdapter } from '@ritual-action/ritual-client'
 import { agentActionSchema, tokenAllowlist } from '@ritual-action/shared'
 
 const allowedTokens = Object.keys(tokenAllowlist).join(', ')
@@ -21,13 +22,43 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Message is required.' }, { status: 400, headers: corsHeaders })
   }
 
-  if (process.env.AI_PROVIDER !== 'openrouter') {
-    return NextResponse.json({ error: 'AI_PROVIDER is not openrouter on this server.' }, { status: 503, headers: corsHeaders })
+  if (process.env.AI_PROVIDER === 'ritual') {
+    try {
+      const adapter = new RitualLLMIntentAdapter({
+        rpcUrl: process.env.RITUAL_RPC_URL ?? 'https://rpc.ritualfoundation.org',
+        llmEndpoint: process.env.RITUAL_LLM_ENDPOINT,
+        llmApiKey: process.env.RITUAL_LLM_API_KEY,
+        llmModel: process.env.RITUAL_LLM_MODEL,
+        llmPrecompileAddress: process.env.RITUAL_LLM_PRECOMPILE_ADDRESS as `0x${string}` | undefined,
+        callbackContract: process.env.RITUAL_CALLBACK_CONTRACT as `0x${string}` | undefined,
+      })
+      const result = await adapter.parseIntent(message, conversation)
+      return NextResponse.json({ action: result.action, provider: 'ritual', jobId: result.jobId }, { headers: corsHeaders })
+    } catch (error) {
+      if (!process.env.OPENROUTER_API_KEY) {
+        return NextResponse.json({ error: error instanceof Error ? error.message : 'Ritual LLM failed.' }, { status: 503, headers: corsHeaders })
+      }
+      const fallback = await parseWithOpenRouter(message, conversation)
+      return NextResponse.json({ ...fallback, provider: 'openrouter', fallbackFrom: 'ritual' }, { headers: corsHeaders })
+    }
   }
 
+  if (process.env.AI_PROVIDER !== 'openrouter') {
+    return NextResponse.json({ error: 'AI_PROVIDER must be openrouter or ritual on this server.' }, { status: 503, headers: corsHeaders })
+  }
+
+  try {
+    const parsed = await parseWithOpenRouter(message, conversation)
+    return NextResponse.json(parsed, { headers: corsHeaders })
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : 'OpenRouter failed.' }, { status: 502, headers: corsHeaders })
+  }
+}
+
+async function parseWithOpenRouter(message: string, conversation: unknown[]) {
   const apiKey = process.env.OPENROUTER_API_KEY
   if (!apiKey) {
-    return NextResponse.json({ error: 'OPENROUTER_API_KEY is not configured server-side.' }, { status: 503, headers: corsHeaders })
+    throw new Error('OPENROUTER_API_KEY is not configured server-side.')
   }
 
   const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -60,7 +91,7 @@ export async function POST(request: NextRequest) {
   })
 
   if (!response.ok) {
-    return NextResponse.json({ error: `OpenRouter failed with ${response.status}.` }, { status: 502, headers: corsHeaders })
+    throw new Error(`OpenRouter failed with ${response.status}.`)
   }
 
   const data = await response.json()
@@ -69,16 +100,16 @@ export async function POST(request: NextRequest) {
   try {
     parsed = JSON.parse(content)
   } catch {
-    return NextResponse.json({ error: 'OpenRouter returned malformed JSON.' }, { status: 502, headers: corsHeaders })
+    throw new Error('OpenRouter returned malformed JSON.')
   }
 
   const normalizedInput = normalizeProviderOutput(parsed, message)
   const normalized = agentActionSchema.safeParse(normalizedInput)
   if (!normalized.success) {
-    return NextResponse.json({ error: 'OpenRouter output failed validation.', issues: normalized.error.issues }, { status: 422, headers: corsHeaders })
+    throw new Error('OpenRouter output failed validation.')
   }
 
-  return NextResponse.json({ action: normalized.data, provider: 'openrouter' }, { headers: corsHeaders })
+  return { action: normalized.data, provider: 'openrouter' }
 }
 
 function normalizeProviderOutput(value: unknown, message: string) {

@@ -1,9 +1,9 @@
-import type { RitualAction } from '@ritual-action/shared'
+import type { AgentAction } from '@ritual-action/shared'
 
 export interface RitualAIProvider {
-  parseIntent(command: string, conversationContext?: string[]): Promise<RitualAction>
-  getActionExplanation(action: RitualAction): Promise<string>
-  requestQuoteData(action: RitualAction): Promise<{ output: string; gasUsd: string; route: string }>
+  parseIntent(command: string, conversationContext?: string[]): Promise<AgentAction>
+  getActionExplanation(action: AgentAction): Promise<string>
+  requestQuoteData(action: AgentAction): Promise<{ output: string; gasUsd: string; route: string }>
 }
 
 export { createOpenRouterProvider } from './openrouter'

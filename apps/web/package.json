@@ -9,6 +9,7 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@ritual-action/ritual-client": "file:../../packages/ritual-client",
     "@ritual-action/shared": "file:../../packages/shared",
     "next": "^16.1.0",
     "react": "^19.2.7",
