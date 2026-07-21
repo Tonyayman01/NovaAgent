@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "NovaAgent Extension",
+  "description": "Ask. Review. Act onchain.",
+  "version": "0.1.0",
+  "action": {
+    "default_popup": "index.html",
+    "default_title": "NovaAgent"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["storage"],
+  "host_permissions": ["https://rpc.ritualfoundation.org/*"]
+}
