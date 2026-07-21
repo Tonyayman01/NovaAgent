@@ -149,6 +149,57 @@ dd { margin: 0; text-align: right; }
 .setting-row span { color: var(--text); text-align: right; }
 .footer { padding: 26px clamp(18px, 5vw, 72px); color: var(--muted); border-top: 1px solid rgba(255,255,255,.06); }
 
+.signing-page {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: clamp(18px, 5vw, 56px);
+}
+.signing-panel {
+  width: min(100%, 760px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: clamp(20px, 4vw, 34px);
+  background: var(--panel-strong);
+  box-shadow: 0 24px 90px rgba(21, 166, 86, .18);
+}
+.signing-eyebrow { color: var(--green); font-size: 13px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.signing-copy { max-width: 620px; }
+.signing-card {
+  display: grid;
+  gap: 16px;
+  margin: 20px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+  background: rgba(5, 9, 8, .45);
+}
+.signing-card dl { display: grid; gap: 10px; margin: 0; }
+.signing-card dl div { display: flex; justify-content: space-between; gap: 18px; }
+.signing-card dd { max-width: 70%; overflow-wrap: anywhere; }
+.signing-simulation {
+  display: grid;
+  gap: 12px;
+  border-top: 1px solid rgba(255,255,255,.08);
+  padding-top: 14px;
+}
+.signing-simulation h2 { margin: 0 0 4px; font-size: 16px; }
+.signing-simulation p { margin: 0 0 4px; }
+.signing-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.signing-actions button {
+  min-height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 14px;
+  color: var(--text);
+  background: rgba(9, 20, 18, .76);
+  cursor: pointer;
+}
+.signing-actions .primary { color: #03110a; background: linear-gradient(180deg, #72efa6, #29cc74); border: 0; }
+.signing-status { color: var(--text); }
+.signing-link { display: inline-flex; margin-top: 8px; color: var(--green); }
+.signing-error { color: #ff9f9f; }
+
 @media (max-width: 980px) {
   .hero, .split, .dashboard-layout { grid-template-columns: 1fr; }
   .grid, .summary-grid, .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

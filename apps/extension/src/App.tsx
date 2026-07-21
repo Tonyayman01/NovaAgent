@@ -71,6 +71,7 @@ interface SwapProvider {
 const tokenSymbols = Object.keys(tokenAllowlist) as TokenSymbol[]
 const parseIntentUrl = import.meta.env.VITE_PARSE_INTENT_URL as string | undefined
 const registryAddress = import.meta.env.VITE_RITUAL_REGISTRY_ADDRESS as `0x${string}` | undefined
+const signingPageUrl = (import.meta.env.VITE_SIGNING_PAGE_URL as string | undefined) ?? 'https://nova-agent-web.vercel.app/sign'
 const registryAbi = parseAbi([
   'function recordAction(bytes32 actionId,string actionType,string metadataUri)',
   'function updateActionStatus(bytes32 actionId,uint8 status,string failureReason)',
@@ -213,17 +214,12 @@ function randomBytes32() {
 }
 
 const ritualRegistry = {
-  async recordAction(actionType: string, metadata: string) {
-    if (!registryAddress || !window.ethereum) return null
+  buildSigningUrl(actionType: string, metadata: string) {
+    if (!registryAddress) return null
     const actionId = randomBytes32()
-    const data = encodeFunctionData({ abi: registryAbi, functionName: 'recordAction', args: [actionId, actionType, metadata] })
-    const txHash = await window.ethereum.request({ method: 'eth_sendTransaction', params: [{ to: registryAddress, data }] }) as string
-    return { actionId, txHash }
-  },
-  async markExecuted(actionId: string) {
-    if (!registryAddress || !window.ethereum) return
-    const data = encodeFunctionData({ abi: registryAbi, functionName: 'updateActionStatus', args: [actionId as `0x${string}`, 2, ''] })
-    await window.ethereum.request({ method: 'eth_sendTransaction', params: [{ to: registryAddress, data }] })
+    const recordData = encodeFunctionData({ abi: registryAbi, functionName: 'recordAction', args: [actionId, actionType, metadata] })
+    const payload = encodeURIComponent(JSON.stringify({ registryAddress, actionId, actionType, metadata, data: recordData }))
+    return `${signingPageUrl}#${payload}`
   },
 }
 
@@ -472,13 +468,12 @@ function App() {
     setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'AWAITING_SWAP_SIGNATURE', text: 'Wallet boundary: confirm only if the simulation matches your intent.', time: timeNow() }])
     try {
       const metadata = JSON.stringify({ quote: activeQuote, simulation: activeSimulation, reviewedAt: new Date().toISOString() })
-      const result = await ritualRegistry.recordAction('SWAP_REVIEWED', metadata)
-      if (!result) throw new Error('Ritual registry is not configured or no wallet provider was found.')
+      const url = ritualRegistry.buildSigningUrl('SWAP_REVIEWED', metadata)
+      if (!url) throw new Error('Ritual registry address is not configured.')
+      window.open(url, '_blank', 'noopener,noreferrer')
       setTxState('TRANSACTION_PENDING')
-      setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'TRANSACTION_PENDING', text: `Submitted to Ritual registry: ${result.txHash.slice(0, 10)}...`, time: timeNow() }])
-      setTxState('TRANSACTION_CONFIRMED')
-      setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'TRANSACTION_CONFIRMED', text: `Reviewed action recorded on Ritual testnet. Action ${result.actionId.slice(0, 10)}...`, time: timeNow() }])
-      setHistoryItems((items) => [{ action: `${activeQuote.amount} ${activeQuote.tokenIn} to ${activeQuote.tokenOut}`, status: 'recorded', label: `Ritual tx ${result.txHash.slice(0, 10)}...`, time: new Date().toLocaleString() }, ...items])
+      setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'TRANSACTION_PENDING', text: 'Opened the NovaAgent signing page. Confirm there with your wallet to record this action on Ritual testnet.', time: timeNow() }])
+      setHistoryItems((items) => [{ action: `${activeQuote.amount} ${activeQuote.tokenIn} to ${activeQuote.tokenOut}`, status: 'awaiting wallet signature', label: 'Signing page opened', time: new Date().toLocaleString() }, ...items])
     } catch (error) {
       setTxState('TRANSACTION_FAILED')
       const message = error instanceof Error ? error.message : 'Wallet rejected or registry transaction failed.'
@@ -487,12 +482,16 @@ function App() {
   }
 
   function cancelSwap() {
+    resetActionState()
+    addAssistant('Cancelled. No additional action was executed.')
+  }
+
+  function resetActionState() {
     setActiveQuote(null)
     setPendingSwap(null)
     setPendingIntent(null)
     setActiveSimulation(null)
     setTxState('IDLE')
-    addAssistant('Cancelled. No additional action was executed.')
   }
 
   function handleQuickAction(action: QuickAction) {
@@ -501,7 +500,10 @@ function App() {
       if (historyItems.length === 0) addAssistant('No transaction history yet.')
       return
     }
-    if ('message' in action) submitMessage(action.message)
+    if ('message' in action) {
+      resetActionState()
+      submitMessage(action.message)
+    }
   }
 
   return (
