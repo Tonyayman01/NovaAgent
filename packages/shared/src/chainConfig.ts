@@ -7,3 +7,9 @@ export const ritualTestnet = {
 }
 
 export const approvedNetworks = ['ritual-testnet'] as const
+
+export const novaSwapRouter = {
+  chainId: 1979,
+  address: '0xd60AF387d2834029419ADb75C826309Ea4153a8A',
+  supportedPairs: [['RIT', 'USDC']] as const,
+}

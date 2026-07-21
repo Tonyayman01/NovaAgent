@@ -9,6 +9,7 @@ type SigningPayload = {
   metadata: string
   data: `0x${string}`
   extensionId?: string
+  transactions?: Array<{ label: string; to: `0x${string}`; data: `0x${string}`; value?: `0x${string}` }>
 }
 
 type EthereumProvider = {
@@ -85,14 +86,23 @@ export default function SigningClient() {
       const account = wallet || await connectWallet()
       if (!account) throw new Error('No wallet account selected.')
       await ensureRitualNetwork()
-      setStatus('Waiting for wallet confirmation...')
+      const hashes: string[] = []
+      for (const tx of payload.transactions ?? []) {
+        setStatus(`Waiting for wallet confirmation: ${tx.label}`)
+        const hash = await window.ethereum?.request({
+          method: 'eth_sendTransaction',
+          params: [{ from: account, to: tx.to, data: tx.data, value: tx.value ?? '0x0' }],
+        }) as string
+        hashes.push(hash)
+      }
+      setStatus('Waiting for wallet confirmation: record action')
       const hash = await window.ethereum?.request({
         method: 'eth_sendTransaction',
         params: [{ from: account, to: payload.registryAddress, data: payload.data, value: '0x0' }],
       }) as string
       setTxHash(hash)
-      setStatus('Recorded on Ritual testnet.')
-      notifyExtension(payload, hash)
+      setStatus(payload.transactions?.length ? 'Swap executed and recorded on Ritual testnet.' : 'Recorded on Ritual testnet.')
+      notifyExtension(payload, hash, hashes)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Wallet rejected or transaction failed.')
       setStatus('Signing stopped.')
@@ -113,6 +123,11 @@ export default function SigningClient() {
               <div><dt>Action ID</dt><dd>{payload.actionId}</dd></div>
               <div><dt>Wallet</dt><dd>{wallet || 'Not connected'}</dd></div>
             </dl>
+            {payload.transactions && payload.transactions.length > 0 && (
+              <div className="signing-simulation">
+                <SigningRows title="Wallet confirmations" rows={[...payload.transactions.map((tx) => tx.label), 'Record action in RitualActionRegistry']} />
+              </div>
+            )}
             {metadata?.simulation && (
               <div className="signing-simulation">
                 <SigningRows title="Balance diff" rows={metadata.simulation.balanceDiff ?? []} />
@@ -135,7 +150,7 @@ export default function SigningClient() {
   )
 }
 
-function notifyExtension(payload: SigningPayload, txHash: string) {
+function notifyExtension(payload: SigningPayload, txHash: string, executionHashes: string[]) {
   if (!payload.extensionId || !window.chrome?.runtime?.sendMessage) return
   let action = payload.actionType
   try {
@@ -149,6 +164,7 @@ function notifyExtension(payload: SigningPayload, txHash: string) {
   window.chrome.runtime.sendMessage(payload.extensionId, {
     type: 'NOVA_AGENT_RITUAL_RECORDED',
     txHash,
+    executionTxHash: executionHashes.at(-1),
     actionId: payload.actionId,
     actionType: payload.actionType,
     action,

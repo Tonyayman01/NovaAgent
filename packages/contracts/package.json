@@ -6,6 +6,7 @@
   "scripts": {
     "build": "hardhat compile",
     "deploy:registry": "hardhat run scripts/deploy-registry.ts --network ritual",
+    "deploy:swap-layer": "hardhat run scripts/deploy-swap-layer.ts --network ritual",
     "deploy:local": "hardhat run scripts/deploy-registry.ts --network hardhatMainnet"
   },
   "devDependencies": {

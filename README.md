@@ -24,6 +24,7 @@ Right now, the extension is in `DEMO_MODE=true`.
 - Ritual Secrets: architecture note only; no plaintext secrets are stored.
 - RitualWallet: not yet used; planned only for Ritual precompile execution fees, separated from user wallet funds.
 - User wallet: final approval is always required before execution.
+- NovaSwapRouter: live Ritual testnet test-token router for the RIT/USDC pair.
 
 No real mainnet swaps are executed by this MVP.
 
@@ -96,6 +97,7 @@ RITUAL_RPC_URL=https://rpc.ritualfoundation.org
 OPENROUTER_API_KEY=server-side-only
 VITE_PARSE_INTENT_URL=http://127.0.0.1:3000/api/parse-intent
 VITE_RITUAL_REGISTRY_ADDRESS=0x...
+VITE_NOVA_SWAP_ROUTER_ADDRESS=0xd60AF387d2834029419ADb75C826309Ea4153a8A
 ```
 
 ## Parser Flows

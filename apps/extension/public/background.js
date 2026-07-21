@@ -14,6 +14,7 @@ chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) =>
       novaAgentRitualRecords: [
         {
           txHash: message.txHash,
+          executionTxHash: message.executionTxHash,
           actionId: message.actionId,
           actionType: message.actionType,
           action: message.action,
