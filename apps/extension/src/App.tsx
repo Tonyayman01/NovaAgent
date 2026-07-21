@@ -26,6 +26,7 @@ type ChatMessage =
   | { id: string; kind: 'typing'; text: string; time: string }
   | { id: string; kind: 'clarification'; question: string; options: string[]; time: string }
   | { id: string; kind: 'swap-preview'; quote: SwapQuote; time: string }
+  | { id: string; kind: 'simulation'; simulation: TransactionSimulation; time: string }
   | { id: string; kind: 'approval'; state: TransactionState; text: string; time: string }
   | { id: string; kind: 'transaction'; state: TransactionState; text: string; time: string }
 
@@ -46,6 +47,13 @@ type SwapQuote = SwapParams & {
   walletBalance: string
   warnings: string[]
   approvalRequired: boolean
+}
+type TransactionSimulation = {
+  title: string
+  balanceDiff: string[]
+  approvalDiff: string[]
+  recipientDiff: string[]
+  signingBoundary: string
 }
 type HistoryItem = { action: string; status: string; time: string; label: string }
 
@@ -209,14 +217,35 @@ const ritualRegistry = {
     if (!registryAddress || !window.ethereum) return null
     const actionId = randomBytes32()
     const data = encodeFunctionData({ abi: registryAbi, functionName: 'recordAction', args: [actionId, actionType, metadata] })
-    await window.ethereum.request({ method: 'eth_sendTransaction', params: [{ to: registryAddress, data }] })
-    return actionId
+    const txHash = await window.ethereum.request({ method: 'eth_sendTransaction', params: [{ to: registryAddress, data }] }) as string
+    return { actionId, txHash }
   },
   async markExecuted(actionId: string) {
     if (!registryAddress || !window.ethereum) return
     const data = encodeFunctionData({ abi: registryAbi, functionName: 'updateActionStatus', args: [actionId as `0x${string}`, 2, ''] })
     await window.ethereum.request({ method: 'eth_sendTransaction', params: [{ to: registryAddress, data }] })
   },
+}
+
+function buildSwapSimulation(quote: SwapQuote): TransactionSimulation {
+  return {
+    title: 'Transaction Simulation',
+    balanceDiff: [
+      `${quote.tokenIn}: -${quote.amount} ${quote.tokenIn} if a real router transaction is enabled`,
+      `${quote.tokenOut}: +${quote.estimatedReceived} estimated`,
+      `Network fee: ${quote.gasFee}`,
+    ],
+    approvalDiff: [
+      quote.approvalRequired ? `${quote.tokenIn}: approval would be required before a real swap router call` : `${quote.tokenIn}: no ERC-20 approval needed`,
+      'Current build: no token approval transaction is sent',
+    ],
+    recipientDiff: [
+      `Ritual registry: ${registryAddress ?? 'not configured'}`,
+      'Swap router: not connected yet',
+      'Recipient: connected wallet',
+    ],
+    signingBoundary: 'The next wallet confirmation only records this reviewed action on Ritual testnet. It does not move swap funds.',
+  }
 }
 
 function timeNow() {
@@ -238,8 +267,8 @@ function App() {
   const [activeQuote, setActiveQuote] = useState<SwapQuote | null>(null)
   const [pendingSwap, setPendingSwap] = useState<Partial<SwapParams> | null>(null)
   const [pendingIntent, setPendingIntent] = useState<PendingIntent | null>(null)
+  const [activeSimulation, setActiveSimulation] = useState<TransactionSimulation | null>(null)
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([])
-  const [lastOnchainActionId, setLastOnchainActionId] = useState<string | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
   const aiProvider = useMemo(() => openRouterAIProvider, [])
 
@@ -321,10 +350,8 @@ function App() {
     setTxState('FETCHING_QUOTE')
     const quote = await mockSwapProvider.getQuote(params)
     setActiveQuote(quote)
-    const onchainId = await ritualRegistry.recordAction('SWAP', JSON.stringify({ amount: params.amount, tokenIn: params.tokenIn, tokenOut: params.tokenOut, quote: quote.label })).catch(() => null)
-    setLastOnchainActionId(onchainId)
     setTxState(quote.approvalRequired ? 'APPROVAL_REQUIRED' : 'QUOTE_READY')
-    setMessages((items) => [...items, { id: makeId(), kind: 'text', role: 'assistant', text: onchainId ? `I found a route and recorded the prepared action on Ritual testnet.` : `I found a route for ${quote.amount} ${quote.tokenIn} to ${quote.tokenOut}. Registry is not configured, so history is local demo only.`, time: timeNow() }, { id: makeId(), kind: 'swap-preview', quote, time: timeNow() }])
+    setMessages((items) => [...items, { id: makeId(), kind: 'text', role: 'assistant', text: `I found a route for ${quote.amount} ${quote.tokenIn} to ${quote.tokenOut}. Review the simulation before any wallet confirmation.`, time: timeNow() }, { id: makeId(), kind: 'swap-preview', quote, time: timeNow() }])
   }
 
   async function answerClarification(answer: string) {
@@ -421,39 +448,49 @@ function App() {
 
   function reviewQuote() {
     if (!activeQuote) return
-    setTxState(activeQuote.approvalRequired ? 'APPROVAL_REQUIRED' : 'READY_TO_SWAP')
-    addAssistant(activeQuote.approvalRequired ? 'Token approval is required before the swap.' : 'Your swap is ready.')
+    const simulation = buildSwapSimulation(activeQuote)
+    setActiveSimulation(simulation)
+    setTxState('APPROVAL_REQUIRED')
+    setMessages((items) => [...items, { id: makeId(), kind: 'simulation', simulation, time: timeNow() }])
   }
 
   async function approveToken() {
     if (!pendingSwap) return
-    setTxState('AWAITING_APPROVAL_SIGNATURE')
-    setMessages((items) => [...items, { id: makeId(), kind: 'approval', state: 'AWAITING_APPROVAL_SIGNATURE', text: 'Please confirm the approval request in your wallet.', time: timeNow() }])
+    setMessages((items) => [...items, { id: makeId(), kind: 'approval', state: 'AWAITING_APPROVAL_SIGNATURE', text: 'Review accepted locally. No token approval transaction was sent.', time: timeNow() }])
     await mockSwapProvider.getApprovalTransaction(pendingSwap as SwapParams)
-    await delay(700)
     setTxState('READY_TO_SWAP')
-    setMessages((items) => [...items, { id: makeId(), kind: 'approval', state: 'READY_TO_SWAP', text: 'Approval confirmed. Your swap is ready.', time: timeNow() }])
+    setMessages((items) => [...items, { id: makeId(), kind: 'approval', state: 'READY_TO_SWAP', text: 'Ready for wallet confirmation: record the reviewed action on Ritual testnet.', time: timeNow() }])
   }
 
   async function executeSwap() {
     if (!pendingSwap || !activeQuote || txState !== 'READY_TO_SWAP') return
+    if (!activeSimulation) {
+      addAssistant('Review the transaction simulation before signing.')
+      return
+    }
     setTxState('AWAITING_SWAP_SIGNATURE')
-    setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'AWAITING_SWAP_SIGNATURE', text: 'Please confirm the swap transaction in your wallet.', time: timeNow() }])
-    await mockSwapProvider.getSwapTransaction(pendingSwap as SwapParams)
-    await delay(600)
-    setTxState('TRANSACTION_PENDING')
-    setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'TRANSACTION_PENDING', text: 'Your simulated transaction was submitted.', time: timeNow() }])
-    await delay(850)
-    setTxState('TRANSACTION_CONFIRMED')
-    if (lastOnchainActionId) await ritualRegistry.markExecuted(lastOnchainActionId).catch(() => undefined)
-    setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'TRANSACTION_CONFIRMED', text: 'Swap confirmed successfully. Simulated Transaction.', time: timeNow() }])
-    setHistoryItems((items) => [{ action: `${activeQuote.amount} ${activeQuote.tokenIn} to ${activeQuote.tokenOut}`, status: 'confirmed', label: lastOnchainActionId ? `Ritual registry action ${lastOnchainActionId.slice(0, 10)}...` : 'Simulated Transaction', time: new Date().toLocaleString() }, ...items])
+    setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'AWAITING_SWAP_SIGNATURE', text: 'Wallet boundary: confirm only if the simulation matches your intent.', time: timeNow() }])
+    try {
+      const metadata = JSON.stringify({ quote: activeQuote, simulation: activeSimulation, reviewedAt: new Date().toISOString() })
+      const result = await ritualRegistry.recordAction('SWAP_REVIEWED', metadata)
+      if (!result) throw new Error('Ritual registry is not configured or no wallet provider was found.')
+      setTxState('TRANSACTION_PENDING')
+      setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'TRANSACTION_PENDING', text: `Submitted to Ritual registry: ${result.txHash.slice(0, 10)}...`, time: timeNow() }])
+      setTxState('TRANSACTION_CONFIRMED')
+      setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'TRANSACTION_CONFIRMED', text: `Reviewed action recorded on Ritual testnet. Action ${result.actionId.slice(0, 10)}...`, time: timeNow() }])
+      setHistoryItems((items) => [{ action: `${activeQuote.amount} ${activeQuote.tokenIn} to ${activeQuote.tokenOut}`, status: 'recorded', label: `Ritual tx ${result.txHash.slice(0, 10)}...`, time: new Date().toLocaleString() }, ...items])
+    } catch (error) {
+      setTxState('TRANSACTION_FAILED')
+      const message = error instanceof Error ? error.message : 'Wallet rejected or registry transaction failed.'
+      setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'TRANSACTION_FAILED', text: message, time: timeNow() }])
+    }
   }
 
   function cancelSwap() {
     setActiveQuote(null)
     setPendingSwap(null)
     setPendingIntent(null)
+    setActiveSimulation(null)
     setTxState('IDLE')
     addAssistant('Cancelled. No additional action was executed.')
   }
@@ -497,6 +534,7 @@ function ChatMessageBubble({ message, txState, onClarification, onCancel, onRevi
   if (message.kind === 'typing') return <TypingIndicator text={message.text} />
   if (message.kind === 'clarification') return <ClarificationCard question={message.question} options={message.options} onSelect={onClarification} />
   if (message.kind === 'swap-preview') return <SwapPreviewCard quote={message.quote} txState={txState} onCancel={onCancel} onReview={onReview} onApprove={onApprove} onExecute={onExecute} />
+  if (message.kind === 'simulation') return <SimulationCard simulation={message.simulation} />
   if (message.kind === 'approval') return <ApprovalStatusCard text={message.text} state={message.state} />
   if (message.kind === 'transaction') return <TransactionStatusCard text={message.text} state={message.state} />
   return <div className={`message-bubble ${message.role}`}><span>{message.text}</span><time>{message.time}</time></div>
@@ -532,7 +570,15 @@ function ClarificationCard({ question, options, onSelect }: { question: string; 
 
 function SwapPreviewCard({ quote, txState, onCancel, onReview, onApprove, onExecute }: { quote: SwapQuote; txState: TransactionState; onCancel: () => void; onReview: () => void; onApprove: () => void; onExecute: () => void }) {
   const canExecute = txState === 'READY_TO_SWAP'
-  return <div className="swap-card"><div className="card-head"><strong>Demo Swap Preview</strong><span>{quote.label}</span></div><dl><div><dt>From token</dt><dd>{quote.tokenIn}</dd></div><div><dt>Amount</dt><dd>{quote.amount} {quote.tokenIn}</dd></div><div><dt>To token</dt><dd>{quote.tokenOut}</dd></div><div><dt>Estimated received</dt><dd>{quote.estimatedReceived}</dd></div><div><dt>Exchange rate</dt><dd>{quote.exchangeRate}</dd></div><div><dt>Network</dt><dd>Ritual Testnet</dd></div><div><dt>Router</dt><dd>{quote.router}</dd></div><div><dt>Estimated gas</dt><dd>{quote.gasFee}</dd></div><div><dt>Price impact</dt><dd>{quote.priceImpact}</dd></div><div><dt>Slippage</dt><dd>{quote.slippage}</dd></div><div><dt>Quote expires</dt><dd>{quote.expiresAt}</dd></div><div><dt>Wallet balance</dt><dd>{quote.walletBalance}</dd></div></dl><div className="warning"><Shield size={14} /> {quote.warnings[0]}</div><div className="card-actions"><button onClick={onCancel}>Cancel</button><button onClick={onReview}>Review</button>{quote.approvalRequired && <button onClick={onApprove} disabled={!['APPROVAL_REQUIRED', 'QUOTE_READY'].includes(txState)}>Approve Token</button>}<button className="primary" onClick={onExecute} disabled={!canExecute}>Execute Swap</button></div></div>
+  return <div className="swap-card"><div className="card-head"><strong>Swap Intent Preview</strong><span>{quote.label}</span></div><dl><div><dt>From token</dt><dd>{quote.tokenIn}</dd></div><div><dt>Amount</dt><dd>{quote.amount} {quote.tokenIn}</dd></div><div><dt>To token</dt><dd>{quote.tokenOut}</dd></div><div><dt>Estimated received</dt><dd>{quote.estimatedReceived}</dd></div><div><dt>Exchange rate</dt><dd>{quote.exchangeRate}</dd></div><div><dt>Network</dt><dd>Ritual Testnet</dd></div><div><dt>Router</dt><dd>{quote.router}</dd></div><div><dt>Estimated gas</dt><dd>{quote.gasFee}</dd></div><div><dt>Price impact</dt><dd>{quote.priceImpact}</dd></div><div><dt>Slippage</dt><dd>{quote.slippage}</dd></div><div><dt>Quote expires</dt><dd>{quote.expiresAt}</dd></div><div><dt>Wallet balance</dt><dd>{quote.walletBalance}</dd></div></dl><div className="warning"><Shield size={14} /> {quote.warnings[0]}</div><div className="card-actions"><button onClick={onCancel}>Cancel</button><button onClick={onReview}>Simulate</button>{quote.approvalRequired && <button onClick={onApprove} disabled={!['APPROVAL_REQUIRED', 'QUOTE_READY'].includes(txState)}>Accept Review</button>}<button className="primary" onClick={onExecute} disabled={!canExecute}>Record on Ritual</button></div></div>
+}
+
+function SimulationCard({ simulation }: { simulation: TransactionSimulation }) {
+  return <div className="simulation-card"><div className="card-head"><strong>{simulation.title}</strong><span>Before signing</span></div><SimulationSection title="Balance diff" rows={simulation.balanceDiff} /><SimulationSection title="Approval diff" rows={simulation.approvalDiff} /><SimulationSection title="Recipient diff" rows={simulation.recipientDiff} /><div className="warning"><Shield size={14} /> {simulation.signingBoundary}</div></div>
+}
+
+function SimulationSection({ title, rows }: { title: string; rows: string[] }) {
+  return <div className="simulation-section"><strong>{title}</strong>{rows.map((row) => <p key={row}>{row}</p>)}</div>
 }
 
 function ApprovalStatusCard({ text, state }: { text: string; state: TransactionState }) {
