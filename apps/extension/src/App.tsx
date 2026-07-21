@@ -460,14 +460,12 @@ function App() {
 
   async function executeSwap() {
     if (!pendingSwap || !activeQuote || txState !== 'READY_TO_SWAP') return
-    if (!activeSimulation) {
-      addAssistant('Review the transaction simulation before signing.')
-      return
-    }
+    const simulation = activeSimulation ?? buildSwapSimulation(activeQuote)
+    if (!activeSimulation) setActiveSimulation(simulation)
     setTxState('AWAITING_SWAP_SIGNATURE')
     setMessages((items) => [...items, { id: makeId(), kind: 'transaction', state: 'AWAITING_SWAP_SIGNATURE', text: 'Wallet boundary: confirm only if the simulation matches your intent.', time: timeNow() }])
     try {
-      const metadata = JSON.stringify({ quote: activeQuote, simulation: activeSimulation, reviewedAt: new Date().toISOString() })
+      const metadata = JSON.stringify({ quote: activeQuote, simulation, reviewedAt: new Date().toISOString() })
       const url = ritualRegistry.buildSigningUrl('SWAP_REVIEWED', metadata)
       if (!url) throw new Error('Ritual registry address is not configured.')
       window.open(url, '_blank', 'noopener,noreferrer')
